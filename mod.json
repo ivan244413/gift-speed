@@ -1,11 +1,11 @@
 {
-	"geode": "4.0.0",
+	"geode": "5.10.0",
 	"gd": {
-		"win": "2.2074"
+		"win": "*"
 	},
-	"id": "tuonome.gift-speed",
+	"id": "oocovov.gift-speed",
 	"name": "Gift Speed",
 	"version": "v1.0.0",
-	"developer": "tuonome",
+	"developer": "oocovov",
 	"description": "Velocità e reset del livello controllati dai regali TikTok Live."
 }
