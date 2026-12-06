@@ -104,7 +104,7 @@ class $modify(GiftPlayLayer, PlayLayer) {
         auto win = CCDirector::get()->getWinSize();
         auto label = CCLabelBMFont::create("Speed: x1.00", "bigFont.fnt");
         label->setScale(0.45f);
-        label->setPosition({win.width / 2.f, win.height - 12.f});
+        label->setPosition({win.width / 2.f, win.height - 36.f});
         label->setID("gift-speed-label");
         label->setZOrder(100);
         m_uiLayer->addChild(label);
@@ -113,7 +113,7 @@ class $modify(GiftPlayLayer, PlayLayer) {
         // --- Ultimo regalo: sotto la velocità ---
         auto gift = CCLabelBMFont::create("", "bigFont.fnt");
         gift->setScale(0.32f);
-        gift->setPosition({win.width / 2.f, win.height - 28.f});
+        gift->setPosition({win.width / 2.f, win.height - 52.f});
         gift->setID("gift-last-gift");
         gift->setZOrder(100);
         gift->setVisible(false);
@@ -187,10 +187,8 @@ class $modify(GiftPlayLayer, PlayLayer) {
             GS::pollEndMs = endMs;
             GS::pollFast = fast;
             GS::pollSlow = slow;
-        } else if (nowMs - GS::localPollStartMs > 3000) {
-            // dopo 3s dalla pressione di L, se Python non ha una votazione attiva, nascondi
-            GS::pollActive = false;
         }
+        // altrimenti non fare nulla: la classifica si nasconde da sola quando scade il tempo (30s)
     }
 
     void readHudFile() {
