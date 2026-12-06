@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <algorithm>
 #include <chrono>
@@ -27,6 +28,12 @@ namespace GS {
     inline long long pollEndMs = 0;
     inline int pollFast = 0;
     inline int pollSlow = 0;
+    inline long long localPollStartMs = 0;   // quando hai premuto L
+
+    // velocità realmente applicata (1.0 se la mod è spenta o non sei in un livello)
+    inline float multiplier() {
+        return (enabled && PlayLayer::get()) ? speed : 1.f;
+    }
 
     inline void addDelta(float d) {
         speed = std::clamp(speed + d, 0.1f, 5.f);
@@ -41,6 +48,13 @@ namespace GS {
             std::chrono::system_clock::now().time_since_epoch()).count();
         std::ofstream out(path, std::ios::trunc);
         out << ms;
+
+        // mostra subito la classifica (poi Python la aggiorna con i voti veri)
+        pollActive = true;
+        pollEndMs = ms + 30000;
+        pollFast = 0;
+        pollSlow = 0;
+        localPollStartMs = ms;
     }
 }
 
@@ -94,16 +108,27 @@ class $modify(GiftPlayLayer, PlayLayer) {
     }
 
     void readPollFile() {
-        auto path = std::filesystem::temp_directory_path() / "gd_live_poll.txt";
-        std::ifstream in(path);
-        if (!in) { GS::pollActive = false; return; }
+        auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+
         int active = 0, fast = 0, slow = 0;
         long long endMs = 0;
-        if (!(in >> active >> endMs >> fast >> slow)) return;
-        GS::pollActive = active != 0;
-        GS::pollEndMs = endMs;
-        GS::pollFast = fast;
-        GS::pollSlow = slow;
+        bool ok = false;
+        {
+            auto path = std::filesystem::temp_directory_path() / "gd_live_poll.txt";
+            std::ifstream in(path);
+            ok = static_cast<bool>(in >> active >> endMs >> fast >> slow);
+        }
+
+        if (ok && active != 0 && endMs > nowMs) {
+            GS::pollActive = true;
+            GS::pollEndMs = endMs;
+            GS::pollFast = fast;
+            GS::pollSlow = slow;
+        } else if (nowMs - GS::localPollStartMs > 3000) {
+            // dopo 3s dalla pressione di L, se Python non ha una votazione attiva, nascondi
+            GS::pollActive = false;
+        }
     }
 
     void updatePollHud() {
@@ -174,10 +199,16 @@ class $modify(GiftPlayLayer, PlayLayer) {
         // velocità effettiva (1.0 se la mod è disattivata)
         float effective = GS::enabled ? GS::speed : 1.f;
         if (effective != m_fields->appliedScale) {
-            CCDirector::get()->getScheduler()->setTimeScale(effective);
             m_fields->appliedScale = effective;
             if (m_fields->label) {
                 m_fields->label->setString(fmt::format("Speed: x{:.2f}", effective).c_str());
+            }
+        }
+
+        // musica alla stessa velocità (ogni frame, così non torna indietro da sola)
+        if (auto engine = FMODAudioEngine::sharedEngine()) {
+            if (engine->m_backgroundMusicChannel) {
+                engine->m_backgroundMusicChannel->setPitch(effective);
             }
         }
 
@@ -192,8 +223,19 @@ class $modify(GiftPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
-        CCDirector::get()->getScheduler()->setTimeScale(1.f);
+        if (auto engine = FMODAudioEngine::sharedEngine()) {
+            if (engine->m_backgroundMusicChannel) {
+                engine->m_backgroundMusicChannel->setPitch(1.f);
+            }
+        }
         PlayLayer::onQuit();
+    }
+};
+
+// ---------------- Velocità del gioco ----------------
+class $modify(GiftScheduler, CCScheduler) {
+    void update(float dt) {
+        CCScheduler::update(dt * GS::multiplier());
     }
 };
 
