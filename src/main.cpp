@@ -30,9 +30,30 @@ namespace GS {
     inline int pollSlow = 0;
     inline long long localPollStartMs = 0;   // quando hai premuto L
 
+    // HUD: ultimo regalo e barra dei like (letti dal file di Python)
+    inline int likeBuf = 0;
+    inline int likeStep = 500;
+    inline std::string giftText;
+
     // velocità realmente applicata (1.0 se la mod è spenta o non sei in un livello)
+    inline bool inLevel = false;
     inline float multiplier() {
-        return (enabled && PlayLayer::get()) ? speed : 1.f;
+        return (enabled && inLevel) ? speed : 1.f;
+    }
+
+    // musica: stessa tecnica degli speedhack (pitch del canale master FMOD)
+    inline void setMusicPitch(float pitch) {
+        if (auto engine = FMODAudioEngine::sharedEngine()) {
+            if (engine->m_system) {
+                FMOD::ChannelGroup* master = nullptr;
+                engine->m_system->getMasterChannelGroup(&master);
+                if (master) master->setPitch(pitch);
+            }
+        }
+    }
+
+    inline void setSpeed(float v) {
+        speed = std::clamp(v, 0.1f, 5.f);
     }
 
     inline void addDelta(float d) {
@@ -62,6 +83,12 @@ namespace GS {
 class $modify(GiftPlayLayer, PlayLayer) {
     struct Fields {
         CCLabelBMFont* label = nullptr;
+        CCLabelBMFont* giftLabel = nullptr;
+        CCLayerColor* barFill = nullptr;
+        CCLabelBMFont* barLabel = nullptr;
+        CCLayerColor* barBg = nullptr;
+        std::string lastGiftShown;
+        std::string lastBarShown;
         CCLabelBMFont* pollHeader = nullptr;
         CCLabelBMFont* pollScores = nullptr;
         std::string lastPollText;
@@ -72,6 +99,7 @@ class $modify(GiftPlayLayer, PlayLayer) {
 
     void setupHasCompleted() {
         PlayLayer::setupHasCompleted();
+        GS::inLevel = true;
 
         auto win = CCDirector::get()->getWinSize();
         auto label = CCLabelBMFont::create("Speed: x1.00", "bigFont.fnt");
@@ -81,6 +109,40 @@ class $modify(GiftPlayLayer, PlayLayer) {
         label->setZOrder(100);
         m_uiLayer->addChild(label);
         m_fields->label = label;
+
+        // --- Ultimo regalo: sotto la velocità ---
+        auto gift = CCLabelBMFont::create("", "bigFont.fnt");
+        gift->setScale(0.32f);
+        gift->setPosition({win.width / 2.f, win.height - 28.f});
+        gift->setID("gift-last-gift");
+        gift->setZOrder(100);
+        gift->setVisible(false);
+        m_uiLayer->addChild(gift);
+        m_fields->giftLabel = gift;
+
+        // --- Barra obiettivo like: in basso al centro ---
+        const float barW = 170.f, barH = 7.f;
+        auto bg = CCLayerColor::create({0, 0, 0, 150}, barW, barH);
+        bg->setPosition({win.width / 2.f - barW / 2.f, 10.f});
+        bg->setZOrder(100);
+        bg->setID("gift-bar-bg");
+        m_uiLayer->addChild(bg);
+        m_fields->barBg = bg;
+
+        auto fill = CCLayerColor::create({90, 220, 90, 255}, 1.f, barH);
+        fill->setPosition({win.width / 2.f - barW / 2.f, 10.f});
+        fill->setZOrder(101);
+        fill->setID("gift-bar-fill");
+        m_uiLayer->addChild(fill);
+        m_fields->barFill = fill;
+
+        auto barText = CCLabelBMFont::create("Obiettivo like: 0/500", "bigFont.fnt");
+        barText->setScale(0.3f);
+        barText->setPosition({win.width / 2.f, 24.f});
+        barText->setZOrder(101);
+        barText->setID("gift-bar-label");
+        m_uiLayer->addChild(barText);
+        m_fields->barLabel = barText;
 
         // --- Votazione: in alto a destra (visibile solo durante il voto) ---
         auto header = CCLabelBMFont::create("Scrivi in chat:\n+ / veloce\n- / lento", "bigFont.fnt");
@@ -128,6 +190,47 @@ class $modify(GiftPlayLayer, PlayLayer) {
         } else if (nowMs - GS::localPollStartMs > 3000) {
             // dopo 3s dalla pressione di L, se Python non ha una votazione attiva, nascondi
             GS::pollActive = false;
+        }
+    }
+
+    void readHudFile() {
+        auto path = std::filesystem::temp_directory_path() / "gd_live_hud.txt";
+        std::ifstream in(path);
+        if (!in) return;
+        int buf = 0, step = 500;
+        long long seq = 0;
+        if (!(in >> buf >> step >> seq)) return;
+        std::string rest, text;
+        std::getline(in, rest);   // fine della prima riga
+        std::getline(in, text);   // testo dell'ultimo regalo
+        GS::likeBuf = buf;
+        GS::likeStep = step > 0 ? step : 500;
+        GS::giftText = text;
+    }
+
+    void updateGiftHud() {
+        bool on = GS::enabled;
+
+        if (m_fields->giftLabel) {
+            bool show = on && !GS::giftText.empty();
+            m_fields->giftLabel->setVisible(show);
+            if (show && GS::giftText != m_fields->lastGiftShown) {
+                m_fields->lastGiftShown = GS::giftText;
+                m_fields->giftLabel->setString(GS::giftText.c_str());
+            }
+        }
+
+        if (m_fields->barBg && m_fields->barFill && m_fields->barLabel) {
+            m_fields->barBg->setVisible(on);
+            m_fields->barLabel->setVisible(on);
+            float frac = std::clamp(static_cast<float>(GS::likeBuf) / static_cast<float>(GS::likeStep), 0.f, 1.f);
+            auto text = fmt::format("Obiettivo like: {}/{}", GS::likeBuf, GS::likeStep);
+            if (text != m_fields->lastBarShown) {
+                m_fields->lastBarShown = text;
+                m_fields->barLabel->setString(text.c_str());
+                m_fields->barFill->setContentSize({170.f * frac, 7.f});
+            }
+            m_fields->barFill->setVisible(on && frac > 0.f);
         }
     }
 
@@ -193,7 +296,9 @@ class $modify(GiftPlayLayer, PlayLayer) {
             m_fields->lastCheck = now;
             pollTikTokFile();
             readPollFile();
+            readHudFile();
             updatePollHud();
+            updateGiftHud();
         }
 
         // velocità effettiva (1.0 se la mod è disattivata)
@@ -206,11 +311,7 @@ class $modify(GiftPlayLayer, PlayLayer) {
         }
 
         // musica alla stessa velocità (ogni frame, così non torna indietro da sola)
-        if (auto engine = FMODAudioEngine::sharedEngine()) {
-            if (engine->m_backgroundMusicChannel) {
-                engine->m_backgroundMusicChannel->setPitch(effective);
-            }
-        }
+        GS::setMusicPitch(effective);
 
         if (m_fields->label) {
             m_fields->label->setVisible(GS::enabled);
@@ -223,11 +324,8 @@ class $modify(GiftPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
-        if (auto engine = FMODAudioEngine::sharedEngine()) {
-            if (engine->m_backgroundMusicChannel) {
-                engine->m_backgroundMusicChannel->setPitch(1.f);
-            }
-        }
+        GS::inLevel = false;
+        GS::setMusicPitch(1.f);
         PlayLayer::onQuit();
     }
 };
@@ -242,7 +340,7 @@ class $modify(GiftScheduler, CCScheduler) {
 // ---------------- Tasti T / Y / U / I / P / L ----------------
 class $modify(GiftKeys, CCKeyboardDispatcher) {
     bool dispatchKeyboardMSG(enumKeyCodes key, bool down, bool repeat, double timestamp) {
-        if (down && !repeat && GS::enabled && PlayLayer::get()) {
+        if (down && !repeat && GS::enabled && GS::inLevel) {
             switch (key) {
                 case KEY_T: GS::addDelta(+0.05f); break; // rosa
                 case KEY_Y: GS::addDelta(-0.05f); break; // GG
@@ -250,6 +348,10 @@ class $modify(GiftKeys, CCKeyboardDispatcher) {
                 case KEY_I: GS::addDelta(-0.10f); break; // pass viaggio
                 case KEY_P: GS::requestReset();   break; // ciambella
                 case KEY_L: GS::requestPoll();    break; // avvia la votazione (30s)
+                // tasti di prova / emergenza
+                case KEY_Two:   GS::setSpeed(2.0f); break; // 2 = velocità x2.00 (per vedere che funziona)
+                case KEY_Three: GS::setSpeed(0.5f); break; // 3 = velocità x0.50
+                case KEY_Zero:  GS::setSpeed(1.0f); break; // 0 = torna a x1.00
                 default: break;
             }
         }
